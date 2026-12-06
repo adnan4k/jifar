@@ -28,6 +28,13 @@ pub const PROVIDER_ID: &str = "gemini";
 pub const DEFAULT_BASE_URL: &str = "https://generativelanguage.googleapis.com";
 /// Model used for transcription. One place to change when Google renames it.
 pub const DEFAULT_MODEL: &str = "gemini-3.8-flash";
+/// Tried in order when the model before is overloaded (429/5xx) or unknown
+/// (404), so one busy model doesn't stop English transcription.
+pub const FALLBACK_MODELS: [&str; 3] = [
+    "gemini-3.6-flash",
+    "gemini-3.5-flash",
+    "gemini-3.5-flash-lite",
+];
 /// Languages Jifar sends to Gemini. Others go to Addis Scribe.
 pub const LANGUAGES: [&str; 1] = ["en"];
 
@@ -37,7 +44,8 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 pub struct GeminiAsr {
     http: reqwest::Client,
     base_url: String,
-    model: String,
+    /// First the main model, then fallbacks.
+    models: Vec<String>,
     key: KeySource,
 }
 
@@ -59,8 +67,9 @@ impl GeminiAsr {
         self
     }
 
-    pub fn with_model(mut self, model: &str) -> Self {
-        model.clone_into(&mut self.model);
+    /// Uses only `models`, in order (tests, or to pin one model).
+    pub fn with_models(mut self, models: &[&str]) -> Self {
+        self.models = models.iter().map(|m| (*m).to_owned()).collect();
         self
     }
 
@@ -74,7 +83,10 @@ impl GeminiAsr {
         Ok(Self {
             http,
             base_url: DEFAULT_BASE_URL.to_owned(),
-            model: DEFAULT_MODEL.to_owned(),
+            models: std::iter::once(DEFAULT_MODEL)
+                .chain(FALLBACK_MODELS)
+                .map(str::to_owned)
+                .collect(),
             key,
         })
     }
@@ -89,7 +101,10 @@ impl GeminiAsr {
         let key = self.api_key()?;
         let res = self
             .http
-            .get(format!("{}/v1beta/models/{}", self.base_url, self.model))
+            .get(format!(
+                "{}/v1beta/models/{}",
+                self.base_url, self.models[0]
+            ))
             .header("x-goog-api-key", key.expose())
             .send()
             .await
@@ -125,27 +140,69 @@ impl AsrProvider for GeminiAsr {
             ProviderError::permanent(format!("cannot read {}: {e}", chunk.path.display()))
         })?;
         let body = request_body(&audio, language);
+        let mut last = None;
+        for model in &self.models {
+            match self.generate(model, &key, chunk, &body).await {
+                Ok(transcript) => return Ok(to_segments(&transcript, chunk)),
+                Err(Attempt::NextModel(e)) => {
+                    warn!(%model, error = %e, "Gemini model unavailable; trying the next one");
+                    // Report "busy, retry later" over "unknown model" when both happened.
+                    if e.is_retryable() || !last.as_ref().is_some_and(ProviderError::is_retryable) {
+                        last = Some(e);
+                    }
+                }
+                Err(Attempt::Stop(e)) => return Err(e),
+            }
+        }
+        Err(last.unwrap_or_else(|| ProviderError::permanent("no Gemini model configured")))
+    }
+}
+
+/// Outcome of one model's failed request.
+enum Attempt {
+    /// Overloaded or unknown model: another model may work.
+    NextModel(ProviderError),
+    /// Bad key, bad audio, refusal: no model will do better.
+    Stop(ProviderError),
+}
+
+impl GeminiAsr {
+    async fn generate(
+        &self,
+        model: &str,
+        key: &ApiKey,
+        chunk: &AudioChunk,
+        body: &serde_json::Value,
+    ) -> Result<Transcript, Attempt> {
         let res = self
             .http
             .post(format!(
-                "{}/v1beta/models/{}:generateContent",
-                self.base_url, self.model
+                "{}/v1beta/models/{model}:generateContent",
+                self.base_url
             ))
             .header("x-goog-api-key", key.expose())
             .header("x-request-id", request_header(&chunk.request_id))
-            .json(&body)
+            .json(body)
             .send()
             .await
-            .map_err(network_error)?;
+            .map_err(|e| Attempt::Stop(network_error(e)))?;
 
         let status = res.status();
         let retry = retry_after(res.headers());
-        let text = res.text().await.map_err(network_error)?;
+        let text = res
+            .text()
+            .await
+            .map_err(|e| Attempt::Stop(network_error(e)))?;
         if status != StatusCode::OK {
-            return Err(classify(status, &text, retry));
+            let err = classify(status, &text, retry);
+            let next = status == StatusCode::NOT_FOUND || err.is_retryable();
+            return Err(if next {
+                Attempt::NextModel(err)
+            } else {
+                Attempt::Stop(err)
+            });
         }
-        let transcript = parse_response(&text)?;
-        Ok(to_segments(&transcript, chunk))
+        parse_response(&text).map_err(Attempt::Stop)
     }
 }
 

@@ -6,7 +6,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use jifar_providers::gemini::DEFAULT_MODEL;
+use jifar_providers::gemini::{DEFAULT_MODEL, FALLBACK_MODELS};
 use jifar_providers::{
     ActionKind, ApiKey, ApiKeyStore, AsrProvider, AudioChunk, GeminiAsr, KeyringStore, LangCode,
     MemoryKeyStore, ProviderError,
@@ -142,6 +142,61 @@ async fn bad_key_missing_key_and_quota_are_classified() {
             } if d.as_secs() == 20
         ),
         "{err:?}"
+    );
+}
+
+#[tokio::test]
+async fn busy_or_unknown_models_fall_back_to_the_next() {
+    let server = MockServer::start().await;
+    Mock::given(path(generate_path()))
+        .respond_with(ResponseTemplate::new(503).set_body_json(json!({"error": {
+            "code": 503, "status": "UNAVAILABLE",
+            "message": "This model is currently experiencing high demand."
+        }})))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(path(format!(
+        "/v1beta/models/{}:generateContent",
+        FALLBACK_MODELS[0]
+    )))
+    .respond_with(ResponseTemplate::new(404).set_body_json(json!({"error": {
+        "code": 404, "status": "NOT_FOUND"
+    }})))
+    .expect(1)
+    .mount(&server)
+    .await;
+    Mock::given(path(format!(
+        "/v1beta/models/{}:generateContent",
+        FALLBACK_MODELS[1]
+    )))
+    .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+        "candidates": [{"content": {"parts": [{"text":
+            r#"{"segments":[{"start":0,"end":1.5,"text":"Hello."}]}"#}]}}]
+    })))
+    .expect(1)
+    .mount(&server)
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    let segs = client(&server)
+        .transcribe(&chunk(&dir), &en())
+        .await
+        .unwrap();
+    assert_eq!(segs[0].text, "Hello.");
+
+    // All busy: retryable, so the queue tries again later.
+    let busy = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(503))
+        .expect(1 + FALLBACK_MODELS.len() as u64)
+        .mount(&busy)
+        .await;
+    assert!(
+        client(&busy)
+            .transcribe(&chunk(&dir), &en())
+            .await
+            .unwrap_err()
+            .is_retryable()
     );
 }
 

@@ -8,8 +8,13 @@ Code: `crates/jifar-providers/src/gemini.rs`; routing in `router.rs`.
 
 - `POST https://generativelanguage.googleapis.com/v1beta/models/<model>:generateContent`
 - Auth: `x-goog-api-key: <key>` (never in the URL). Keyring account `jifar/gemini`.
-- Model: `gemini-3.8-flash` (`DEFAULT_MODEL`). Change it in one place if
-  Google renames or retires it. `generateContent` is labelled "legacy" since
+- Model: `gemini-3.8-flash` (`DEFAULT_MODEL`), then `FALLBACK_MODELS`
+  (`gemini-3.6-flash`, `gemini-3.5-flash`, `gemini-3.5-flash-lite`). A model
+  that answers 429/5xx (e.g. 503 "experiencing high demand", seen live on
+  2026-12-06) or 404 (unknown ID) is skipped for that chunk and the next is
+  tried; if all fail the chunk is `Retryable`. The fallback IDs come from
+  Google's model list but were not checked against a live key. Change them
+  in one place if Google renames or retires a model. `generateContent` is labelled "legacy" since
   the Interactions API went GA (June 2026) but remains fully supported.
 - Body: a text prompt plus the chunk WAV as `inline_data` (`audio/wav`,
   base64). VAD chunks are seconds long, far below the inline size limit.
