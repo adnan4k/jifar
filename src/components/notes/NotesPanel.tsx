@@ -10,6 +10,7 @@ import {
 import { type ReactNode, useState } from "react";
 import { SelectionToTask } from "@/components/tasks/SelectionToTask";
 import { Button } from "@/components/ui/button";
+import { MEETING_LANGUAGES } from "@/lib/languages";
 import { CoreError, describeError } from "@/lib/native";
 import { isTauri } from "@/lib/platform";
 import { useAddTasks, useGenerateNotes, useMeeting, useMeetingTasks } from "@/lib/queries";
@@ -35,10 +36,7 @@ export function NotesPanel() {
   );
 }
 
-const OUTPUT_LANGUAGES = [
-  { code: "om", label: "Afaan Oromo" },
-  { code: "en", label: "English" },
-] as const;
+const OUTPUT_LANGUAGES = MEETING_LANGUAGES;
 
 function NotesBody({ meeting }: { meeting: MeetingDetail | undefined }) {
   const generate = useGenerateNotes();

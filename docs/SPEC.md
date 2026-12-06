@@ -41,7 +41,7 @@ These answer the open questions in the product scope. Each one can be revisited,
 | D2 | Audio sources          | **Microphone + system audio**, recorded as **separate tracks**         | Captures every participant. Separate tracks also give basic speaker separation ("Me" vs "Others") for free |
 | D3 | Local AI               | **Cloud first, behind provider traits**. Local providers come later as an option (hybrid) | Ships sooner, and no code depends on Addis Scribe directly |
 | D4 | Recording control      | Manual start/stop                                                      | No automatic meeting detection in V1 |
-| D5 | Language               | Afaan Oromo (`om`) first. The language is a per-meeting field          | Room for more languages later |
+| D5 | Language               | Afaan Oromo (`om`) first, **English (`en`) also supported** (2026-12-06). The language is a per-meeting field, picked before recording; it routes the meeting to the ASR provider for that language (§6.5). One language per meeting: mixed-language speech isn't handled | Addis Scribe has no English; English goes to Gemini (`providers/gemini.md`) |
 | D6 | Internet               | Needed only for transcription and summaries. **Recording never needs it** | Recording and transcription are independent (see §6.4) |
 | D7 | Storage                | Local only. Our servers never store audio or transcripts                | Privacy |
 | D8 | Accounts               | None                                                                   | No sign-up step |
@@ -81,6 +81,7 @@ Priority: **P0** = required for V1 release, **P1** = should ship with V1, **P2**
 | ID         | Pri | Requirement |
 | ---------- | --- | ----------- |
 | FR-TRN-01  | P0  | Transcribe Afaan Oromo audio through the configured ASR provider (initially Addis Scribe). |
+| FR-TRN-01b | P1  | Transcribe English meetings through Google Gemini (`gemini`), chosen by `meeting.language` (D5). |
 | FR-TRN-02  | P0  | Transcript segments carry start/end timestamps (ms) and a source track (`mic`/`system`). |
 | FR-TRN-03  | —   | **Deferred (post-V1, see D1).** Near-live: transcribed segments appear in the UI during recording, ≤ 20 s behind speech. |
 | FR-TRN-04  | P0  | When recording stops, the meeting is chunked and queued for transcription. Any chunk that failed or was never sent (offline, API error) is processed automatically once connectivity returns, or on demand. Segments appear in the UI as chunks complete. |
@@ -120,7 +121,7 @@ Priority: **P0** = required for V1 release, **P1** = should ship with V1, **P2**
 | FR-PRV-01  | P0  | No account, login or telemetry by default. |
 | FR-PRV-02  | P0  | All data is stored under the user's data directory (§7.1). |
 | FR-PRV-03  | P0  | Settings say plainly which data goes to which provider (audio → ASR, transcript text → LLM). |
-| FR-PRV-04  | P0  | API keys are stored in the OS keyring (Secret Service), never in plain-text config. Entries are service `jifar`, one account per vendor key: `addis-ai` serves both Addis Scribe and the Addis LLM. Keys are read per request, so a key added in Settings works without a restart. |
+| FR-PRV-04  | P0  | API keys are stored in the OS keyring (Secret Service), never in plain-text config. Entries are service `jifar`, one account per vendor key: `addis-ai` serves both Addis Scribe and the Addis LLM; `gemini` serves English transcription. Keys are read per request, so a key added in Settings works without a restart. |
 | FR-PRV-05  | P1  | "Local only" mode turns off all network providers. Recording and history still work. |
 
 ---
@@ -200,10 +201,10 @@ Commands (all `async`, returning `Result<T, AppError>`):
 | `export_meeting`       | `{meetingId, format, path}`                  | `()` |
 | `queue_retry`          | `{meetingId}`                                | `()`. Re-runs unfinished chunks; finished ones aren't sent again (idempotent request IDs) |
 | `settings_get` / `settings_set` | `Settings {micDevice?, sinkDevice?, language}` | `Settings` |
-| `provider_key_status`  | `{provider}` (`"addis_ai"`)                  | `{saved, hint?, keyringError?}`. The key itself never crosses IPC; `hint` is its last 4 characters |
+| `provider_key_status`  | `{provider}` (`"addis_ai"` \| `"gemini"`)    | `{saved, hint?, keyringError?}`. The key itself never crosses IPC; `hint` is its last 4 characters |
 | `provider_key_set`     | `{provider, key}`                            | `{saved, hint?, keyringError?}` (stored in the OS keyring, FR-PRV-04) |
 | `provider_key_delete`  | `{provider}`                                 | `{saved, hint?, keyringError?}` |
-| `provider_key_test`    | `{provider}`                                 | `{status: ok\|no_key\|invalid_key\|no_credits\|unreachable\|failed, message?, balance?, currency?}` (free, via `GET /scribe/usage`) |
+| `provider_key_test`    | `{provider}`                                 | `{status: ok\|no_key\|invalid_key\|no_credits\|unreachable\|failed, message?, balance?, currency?}` (free: Addis via `GET /scribe/usage` with balance; Gemini via `GET /v1beta/models/<model>`, no balance) |
 
 Events (Rust → UI):
 
@@ -251,7 +252,7 @@ Meeting status: `recording → processing → ready`, with `needs_attention` whe
 ```rust
 #[async_trait]
 pub trait AsrProvider: Send + Sync {
-    fn id(&self) -> &'static str;               // "addis-scribe", later "whisper-local"
+    fn id(&self) -> &'static str;               // "addis-scribe", "gemini", later "whisper-local"
     async fn transcribe(&self, chunk: &AudioChunk, language: &LangCode)
         -> Result<Vec<RawSegment>, ProviderError>; // RawSegment { start_ms, end_ms, text, confidence }
 }
@@ -270,6 +271,8 @@ pub trait NotesProvider: Send + Sync {
 - `Permanent` (bad audio, unsupported language, other 4xx): this job fails, and other jobs continue.
 
 *(`ActionRequired` added 2026-11-11, proposed in `providers/addis-scribe.md` §5; flagged for product-owner review.)*
+
+`LanguageRouter` (in `jifar-providers`) is the one `AsrProvider` the queue sees: `en` → `GeminiAsr`, every other language → `AddisScribe`, which rejects unsupported ones as `Permanent`. See [`providers/gemini.md`](./providers/gemini.md).
 
 > **OQ-1 (mostly resolved, see [`providers/addis-scribe.md`](./providers/addis-scribe.md)):** Addis Scribe `POST /api/v1/scribe/transcribe` is a batch upload (≤ 1 h / 95 MiB) with `x-api-key` auth, `language=om`, and word timestamps plus segments (`timestamps=word`). Its `request_id` is an idempotency key, set to the `asr_jobs.id`, so retries never double-bill. Price: 3.5 ETB per 1,000 transcript characters. **Still open:** data retention. For providers without timestamps, chunk boundaries are used as segment times.
 

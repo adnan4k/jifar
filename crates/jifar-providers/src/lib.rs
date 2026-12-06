@@ -11,15 +11,20 @@
 pub mod addis;
 pub mod addis_notes;
 mod error;
+pub mod gemini;
 pub mod keys;
 pub mod notes;
+mod router;
 mod types;
 
 pub use addis::{AddisScribe, Usage};
 pub use addis_notes::AddisNotes;
 pub use error::{ActionKind, ProviderError};
+pub use gemini::GeminiAsr;
 pub use keys::{
-    ADDIS_AI_ACCOUNT, ApiKey, ApiKeyStore, KeyStoreError, KeyringStore, MemoryKeyStore,
+    ADDIS_AI_ACCOUNT, ApiKey, ApiKeyStore, GEMINI_ACCOUNT, KeyStoreError, KeyringStore,
+    MemoryKeyStore,
 };
 pub use notes::{ActionItem, Decision, MeetingNotes, NotesInput, NotesProvider, NotesSegment};
+pub use router::LanguageRouter;
 pub use types::{AsrProvider, AudioChunk, LangCode, RawSegment};

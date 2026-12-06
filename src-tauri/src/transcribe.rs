@@ -6,7 +6,9 @@ use jifar_core::recording::{MeetingStatus, Stopped};
 use jifar_core::transcription::{
     Track, TranscriptEvent, TranscriptionService, segment_id, silero_vad,
 };
-use jifar_providers::{ActionKind, AddisScribe, AsrProvider, KeyringStore};
+use jifar_providers::{
+    ActionKind, AddisScribe, AsrProvider, GeminiAsr, KeyringStore, LanguageRouter,
+};
 use tauri::{AppHandle, Manager};
 use tauri_specta::Event;
 
@@ -16,12 +18,17 @@ use crate::events::{
     TranscriptSegments,
 };
 
-/// Builds the service with Addis Scribe (key from the keyring) and Silero.
+/// Builds the service with Silero and the ASR provider for each meeting
+/// language: Gemini for English, Addis Scribe for the rest. Keys come from
+/// the keyring on every request.
 pub fn service(
     app: &AppHandle,
     library: jifar_core::library::Library,
 ) -> Result<TranscriptionService, jifar_providers::ProviderError> {
-    let provider: Arc<dyn AsrProvider> = Arc::new(AddisScribe::new(Box::new(KeyringStore))?);
+    let scribe: Arc<dyn AsrProvider> = Arc::new(AddisScribe::new(Box::new(KeyringStore))?);
+    let gemini: Arc<dyn AsrProvider> = Arc::new(GeminiAsr::new(Box::new(KeyringStore))?);
+    let provider: Arc<dyn AsrProvider> =
+        Arc::new(LanguageRouter::new(scribe).route(&jifar_providers::gemini::LANGUAGES, gemini));
     let app = app.clone();
     Ok(TranscriptionService::new(
         provider,

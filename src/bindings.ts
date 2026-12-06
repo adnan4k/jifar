@@ -320,7 +320,9 @@ export type NotesDto_Serialize = {
 
 export type ProviderId = 
 /**  Addis AI (transcription and notes share one key). */
-"addis_ai";
+"addis_ai" | 
+/**  Google Gemini (English transcription). */
+"gemini";
 
 /**  Whether a key is saved. The key itself never crosses IPC. */
 export type ProviderKeyStatus = ProviderKeyStatus_Serialize | ProviderKeyStatus_Deserialize;

@@ -48,13 +48,18 @@ pub(crate) enum KeySource {
 impl KeySource {
     /// The Addis AI key (one key serves Scribe and the LLM).
     pub(crate) fn resolve(&self) -> Result<ApiKey, ProviderError> {
+        self.resolve_for(ADDIS_AI_ACCOUNT, "Addis AI")
+    }
+
+    /// The key stored under keyring `account`; `vendor` names it in errors.
+    pub(crate) fn resolve_for(&self, account: &str, vendor: &str) -> Result<ApiKey, ProviderError> {
         match self {
             KeySource::Fixed(k) => Ok(k.clone()),
-            KeySource::Store(store) => match store.get(ADDIS_AI_ACCOUNT) {
+            KeySource::Store(store) => match store.get(account) {
                 Ok(Some(k)) => Ok(k),
                 Ok(None) => Err(ProviderError::ActionRequired {
                     kind: ActionKind::Auth,
-                    message: "no Addis AI API key is set".into(),
+                    message: format!("no {vendor} API key is set"),
                 }),
                 // Locked or missing keyring: the user has to unlock or fix it.
                 Err(e @ (KeyStoreError::Unavailable(_) | KeyStoreError::Backend(_))) => {

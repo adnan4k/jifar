@@ -1,4 +1,5 @@
 import { AlertTriangle, Mic, Pause, Play, Square, X } from "lucide-react";
+import { MEETING_LANGUAGES } from "@/lib/languages";
 import { isTauri } from "@/lib/platform";
 import { useDevices } from "@/lib/queries";
 import { cn, formatClock } from "@/lib/utils";
@@ -66,6 +67,33 @@ export function DevicePicker() {
         </option>
       ))}
     </select>
+  );
+}
+
+/** Spoken language of the next meeting; picks who transcribes it. */
+export function LanguagePicker() {
+  const { language, setLanguage, phase } = useRecording();
+  return (
+    <fieldset
+      aria-label="Meeting language"
+      className="mx-auto flex rounded-lg border bg-bg p-0.5 text-xs"
+    >
+      {MEETING_LANGUAGES.map((l) => (
+        <button
+          key={l.code}
+          type="button"
+          aria-pressed={language === l.code}
+          onClick={() => setLanguage(l.code)}
+          disabled={phase !== "idle"}
+          className={cn(
+            "rounded-md px-3 py-1 font-medium transition-colors disabled:cursor-default",
+            language === l.code ? "bg-accent text-white" : "text-muted hover:text-fg",
+          )}
+        >
+          {l.label}
+        </button>
+      ))}
+    </fieldset>
   );
 }
 

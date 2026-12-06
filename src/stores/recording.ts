@@ -24,11 +24,14 @@ interface RecordingState {
   history: number[]; // waveform bars, 0..1
   /** Input device ID; "" = system default (app) or a mock ID (browser). */
   micDevice: string;
+  /** Spoken language of the next meeting (ISO 639-1): picks the ASR provider. */
+  language: string;
   /** Message for the user (device fallback, silence, track fault). */
   notice: string | null;
   /** True while a start/stop call is in flight. */
   busy: boolean;
   setMicDevice: (id: string) => void;
+  setLanguage: (code: string) => void;
   dismissNotice: () => void;
   start: () => Promise<void>;
   pause: () => Promise<void>;
@@ -61,7 +64,7 @@ export const currentSettings = (): Settings_Serialize => settings;
 export async function saveSettings(patch: Partial<Settings_Serialize>): Promise<void> {
   const next = { ...settings, ...patch };
   settings = await call(commands.settingsSet(next));
-  useRecording.setState({ micDevice: settings.micDevice ?? "" });
+  useRecording.setState({ micDevice: settings.micDevice ?? "", language: settings.language });
 }
 
 export const useRecording = create<RecordingState>((set, get) => {
@@ -103,6 +106,7 @@ export const useRecording = create<RecordingState>((set, get) => {
     levels: { mic: 0, system: 0 },
     history: flat(),
     micDevice: isTauri() ? "" : "default",
+    language: "om",
     notice: null,
     busy: false,
 
@@ -114,12 +118,18 @@ export const useRecording = create<RecordingState>((set, get) => {
       );
     },
 
+    setLanguage: (language) => {
+      set({ language });
+      if (!isTauri()) return;
+      saveSettings({ language }).catch((e) => set({ notice: describeError(e) }));
+    },
+
     dismissNotice: () => set({ notice: null }),
 
     start: async () => {
       if (get().phase !== "idle" || get().busy) return;
       if (!isTauri()) {
-        const meeting = await backend.recordingStart({ language: "om" });
+        const meeting = await backend.recordingStart({ language: get().language });
         useUi.getState().selectMeeting(meeting.id);
         set({ phase: "recording", meetingId: meeting.id, elapsedMs: 0, history: flat() });
         clearInterval(ticker);
@@ -131,7 +141,7 @@ export const useRecording = create<RecordingState>((set, get) => {
         const res = await call(
           commands.recordingStart({
             title: defaultTitle(),
-            language: settings.language,
+            language: get().language,
             micDevice: get().micDevice || null,
             sinkDevice: settings.sinkDevice,
           }),
@@ -217,7 +227,7 @@ export function connectRecording(): () => void {
   call(commands.settingsGet())
     .then((s) => {
       settings = s;
-      store.setState({ micDevice: s.micDevice ?? "" });
+      store.setState({ micDevice: s.micDevice ?? "", language: s.language });
     })
     .catch((e) => store.setState({ notice: describeError(e) }));
 

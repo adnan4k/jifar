@@ -146,12 +146,15 @@ impl From<Settings> for CoreSettings {
 pub enum ProviderId {
     /// Addis AI (transcription and notes share one key).
     AddisAi,
+    /// Google Gemini (English transcription).
+    Gemini,
 }
 
 impl From<ProviderId> for jifar_core::provider_keys::Provider {
     fn from(p: ProviderId) -> Self {
         match p {
             ProviderId::AddisAi => Self::AddisAi,
+            ProviderId::Gemini => Self::Gemini,
         }
     }
 }

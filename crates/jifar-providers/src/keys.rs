@@ -15,6 +15,9 @@ pub const SERVICE: &str = "jifar";
 /// product Jifar uses (Scribe transcription and the notes LLM).
 pub const ADDIS_AI_ACCOUNT: &str = "addis-ai";
 
+/// Keyring account of the Google Gemini key (English transcription).
+pub const GEMINI_ACCOUNT: &str = "gemini";
+
 /// A secret API key. `Debug` and `Display` print only a redacted hint.
 #[derive(Clone, PartialEq, Eq)]
 pub struct ApiKey(String);

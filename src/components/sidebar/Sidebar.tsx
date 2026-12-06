@@ -6,7 +6,13 @@ import { useDeleteMeeting, useMeetings, useMeetingTasks, useTaskCounts } from "@
 import { deleteConfirmText } from "@/lib/tasks";
 import { cn, formatDate, formatDuration } from "@/lib/utils";
 import { useUi } from "@/stores/ui";
-import { DevicePicker, RecordControls, RecordingNotice, Waveform } from "./RecordControls";
+import {
+  DevicePicker,
+  LanguagePicker,
+  RecordControls,
+  RecordingNotice,
+  Waveform,
+} from "./RecordControls";
 
 export function Sidebar() {
   return (
@@ -18,6 +24,7 @@ export function Sidebar() {
 
       <div className="flex flex-col gap-4 px-4">
         <RecordControls />
+        <LanguagePicker />
         <DevicePicker />
         <Waveform />
         <RecordingNotice />

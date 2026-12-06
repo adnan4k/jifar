@@ -16,6 +16,7 @@ import { type Ref, useEffect, useRef, useState } from "react";
 import { commands } from "@/bindings";
 import { SelectionToTask } from "@/components/tasks/SelectionToTask";
 import { Button } from "@/components/ui/button";
+import { asrVendor } from "@/lib/languages";
 import { call } from "@/lib/native";
 import {
   useDeleteMeeting,
@@ -239,10 +240,11 @@ function TranscriptionStatus({ meeting }: { meeting: MeetingDetail }) {
   const openSettings = () => useUi.getState().setSettingsOpen(true);
 
   if (t?.blocked) {
+    const vendor = asrVendor(meeting.language);
     const text =
       t.blocked === "credits"
-        ? "Transcription is paused: your Addis AI balance is too low. Top up, then retry."
-        : "Transcription is paused: add a working Addis AI API key in Settings, then retry.";
+        ? `Transcription is paused: your ${vendor} balance is too low. Top up, then retry.`
+        : `Transcription is paused: add a working ${vendor} API key in Settings, then retry.`;
     return (
       <div className="flex items-center gap-3 border-b bg-warn/10 px-6 py-3 text-sm">
         <AlertTriangle className="size-4 shrink-0 text-warn" />

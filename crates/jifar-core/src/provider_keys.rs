@@ -5,14 +5,16 @@
 use std::sync::Arc;
 
 use jifar_providers::{
-    ADDIS_AI_ACCOUNT, ActionKind, AddisScribe, ApiKey, ApiKeyStore, KeyStoreError, KeyringStore,
-    ProviderError,
+    ADDIS_AI_ACCOUNT, ActionKind, AddisScribe, ApiKey, ApiKeyStore, GEMINI_ACCOUNT, GeminiAsr,
+    KeyStoreError, KeyringStore, ProviderError,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Provider {
     /// Addis AI: one key for Scribe (transcription) and the notes LLM.
     AddisAi,
+    /// Google Gemini: English transcription.
+    Gemini,
 }
 
 impl Provider {
@@ -20,6 +22,7 @@ impl Provider {
     pub fn account(self) -> &'static str {
         match self {
             Self::AddisAi => ADDIS_AI_ACCOUNT,
+            Self::Gemini => GEMINI_ACCOUNT,
         }
     }
 }
@@ -114,19 +117,33 @@ impl ProviderKeys {
             Ok(None) => return TestOutcome::NoKey,
             Err(e) => return TestOutcome::Failed(e.to_string()),
         };
-        let client = match AddisScribe::with_key(key) {
-            Ok(c) => c,
-            Err(e) => return TestOutcome::Failed(e.to_string()),
+        let result = match provider {
+            Provider::AddisAi => {
+                let client = match AddisScribe::with_key(key) {
+                    Ok(c) => c,
+                    Err(e) => return TestOutcome::Failed(e.to_string()),
+                };
+                let client = match &self.base_url {
+                    Some(url) => client.with_base_url(url),
+                    None => client,
+                };
+                client.usage().await.map(|u| (u.balance, u.currency))
+            }
+            Provider::Gemini => {
+                let client = match GeminiAsr::with_key(key) {
+                    Ok(c) => c,
+                    Err(e) => return TestOutcome::Failed(e.to_string()),
+                };
+                let client = match &self.base_url {
+                    Some(url) => client.with_base_url(url),
+                    None => client,
+                };
+                // Gemini has no balance endpoint; a working key is enough.
+                client.check_key().await.map(|()| (None, None))
+            }
         };
-        let client = match &self.base_url {
-            Some(url) => client.with_base_url(url),
-            None => client,
-        };
-        match client.usage().await {
-            Ok(u) => TestOutcome::Ok {
-                balance: u.balance,
-                currency: u.currency,
-            },
+        match result {
+            Ok((balance, currency)) => TestOutcome::Ok { balance, currency },
             Err(ProviderError::ActionRequired {
                 kind: ActionKind::Auth,
                 message,
